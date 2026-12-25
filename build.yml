@@ -1,0 +1,34 @@
+name: Build Pocket APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  linux:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          if [ -f pocket-app.zip ]; then unzip -o pocket-app.zip; fi
+          docker run --name b --privileged termux/termux-docker:aarch64 bash -c "$(cat pack.sh)"
+          docker cp b:/data/data/com.termux/files/usr/tmp/env.bin env.bin
+      - uses: actions/upload-artifact@v4
+        with: { name: env, path: env.bin, compression-level: 0 }
+  apk:
+    needs: linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: env }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '11' }
+      - run: |
+          if [ -f pocket-app.zip ]; then unzip -o pocket-app.zip; fi
+          mv env.bin pocket/env.bin
+          git clone --depth 1 --branch v0.118.3 https://github.com/termux/termux-app.git termux
+          python3 patch.py termux
+          (cd termux && ./gradlew assembleDebug -Dorg.gradle.jvmargs=-Xmx4g)
+          cp termux/app/build/outputs/apk/debug/*arm64-v8a*.apk pocket.apk
+      - run: gh release create "v$GITHUB_RUN_NUMBER" pocket.apk --title "Pocket $GITHUB_RUN_NUMBER" --notes "Pocket APK"
+        env:
+          GH_TOKEN: ${{ github.token }}
